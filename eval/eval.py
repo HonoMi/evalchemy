@@ -149,9 +149,9 @@ def str_to_bool(value):
     raise argparse.ArgumentTypeError(f"Invalid boolean value: {value}")
 
 
-def _is_enable_thinking_kwarg_error(exc: Exception) -> bool:
+def _is_chat_template_kwarg_error(exc: Exception, kwarg: str) -> bool:
     message = str(exc)
-    return "enable_thinking" in message and (
+    return kwarg in message and (
         "unexpected keyword argument" in message
         or "got an unexpected keyword argument" in message
         or "takes no keyword argument" in message
@@ -160,8 +160,17 @@ def _is_enable_thinking_kwarg_error(exc: Exception) -> bool:
     )
 
 
-def patch_apply_chat_template_for_enable_thinking(enable_thinking: Optional[bool]) -> None:
-    if enable_thinking is None:
+def _patch_apply_chat_template_for_reasoning_kwargs(
+    *,
+    enable_thinking: Optional[bool] = None,
+    reasoning_effort: Optional[str] = None,
+) -> None:
+    defaults = {}
+    if enable_thinking is not None:
+        defaults["enable_thinking"] = enable_thinking
+    if reasoning_effort is not None:
+        defaults["reasoning_effort"] = reasoning_effort
+    if not defaults:
         return
 
     import transformers
@@ -170,12 +179,12 @@ def patch_apply_chat_template_for_enable_thinking(enable_thinking: Optional[bool
         try:
             cls = getattr(transformers, class_name, None)
         except Exception as exc:
-            logger.debug("Skipping %s enable_thinking patch: %r", class_name, exc)
+            logger.debug("Skipping %s reasoning kwargs patch: %r", class_name, exc)
             continue
         if cls is None or not hasattr(cls, "apply_chat_template"):
             continue
 
-        if not getattr(cls, "_evalchemy_enable_thinking_patch_installed", False):
+        if not getattr(cls, "_evalchemy_reasoning_kwargs_patch_installed", False):
             original = cls.apply_chat_template
 
             @functools.wraps(original)
@@ -186,31 +195,45 @@ def patch_apply_chat_template_for_enable_thinking(enable_thinking: Optional[bool
                 **kwargs,
             ):
                 patched_kwargs = dict(kwargs)
-                default_enable_thinking = getattr(
+                default_reasoning_kwargs = getattr(
                     type(self),
-                    "_evalchemy_default_enable_thinking",
-                    None,
+                    "_evalchemy_default_reasoning_kwargs",
+                    {},
                 )
-                if (
-                    default_enable_thinking is not None
-                    and "enable_thinking" not in patched_kwargs
-                ):
-                    patched_kwargs["enable_thinking"] = default_enable_thinking
-                try:
-                    return __original(self, *args, **patched_kwargs)
-                except Exception as exc:
-                    if (
-                        "enable_thinking" not in patched_kwargs
-                        or not _is_enable_thinking_kwarg_error(exc)
-                    ):
-                        raise
-                    patched_kwargs.pop("enable_thinking", None)
-                    return __original(self, *args, **patched_kwargs)
+                for key, value in default_reasoning_kwargs.items():
+                    if value is not None and key not in patched_kwargs:
+                        patched_kwargs[key] = value
+
+                while True:
+                    try:
+                        return __original(self, *args, **patched_kwargs)
+                    except Exception as exc:
+                        removed_unsupported_kwarg = False
+                        for key in default_reasoning_kwargs:
+                            if (
+                                key in patched_kwargs
+                                and _is_chat_template_kwarg_error(exc, key)
+                            ):
+                                patched_kwargs.pop(key, None)
+                                removed_unsupported_kwarg = True
+                        if not removed_unsupported_kwarg:
+                            raise
 
             cls.apply_chat_template = wrapped_apply_chat_template
-            cls._evalchemy_enable_thinking_patch_installed = True
+            cls._evalchemy_reasoning_kwargs_patch_installed = True
 
-        cls._evalchemy_default_enable_thinking = enable_thinking
+        cls._evalchemy_default_reasoning_kwargs = {
+            **getattr(cls, "_evalchemy_default_reasoning_kwargs", {}),
+            **defaults,
+        }
+
+
+def patch_apply_chat_template_for_enable_thinking(enable_thinking: Optional[bool]) -> None:
+    _patch_apply_chat_template_for_reasoning_kwargs(enable_thinking=enable_thinking)
+
+
+def patch_apply_chat_template_for_reasoning_effort(reasoning_effort: Optional[str]) -> None:
+    _patch_apply_chat_template_for_reasoning_kwargs(reasoning_effort=reasoning_effort)
 
 
 def _normalize_model_name(model_name: Any) -> Optional[str]:
@@ -449,6 +472,7 @@ def normalize_eval_args(args: argparse.Namespace) -> argparse.Namespace:
         "batch_size": 1,
         "check_integrity": False,
         "confirm_run_unsafe_code": False,
+        "enable_thinking": None,
         "fewshot_as_multiturn": False,
         "gen_kwargs": None,
         "hf_hub_log_args": None,
@@ -457,6 +481,7 @@ def normalize_eval_args(args: argparse.Namespace) -> argparse.Namespace:
         "max_batch_size": None,
         "metadata": None,
         "predict_only": False,
+        "reasoning_effort": None,
         "samples": None,
         "seed": [0, 1234, 1234, 1234],
         "show_config": False,
@@ -662,6 +687,13 @@ def setup_custom_parser():
             "Pass `enable_thinking` to the tokenizer chat template when supported. "
             "Use `--enable_thinking false` to disable it explicitly."
         ),
+    )
+    add_argument_if_missing(
+        parser,
+        "--reasoning_effort",
+        choices=("low", "medium", "high"),
+        default=None,
+        help="Pass `reasoning_effort` to the tokenizer chat template when supported.",
     )
 
     return parser
@@ -879,6 +911,10 @@ def cli_evaluate(args: Optional[argparse.Namespace] = None) -> None:
     if args.enable_thinking is not None:
         patch_apply_chat_template_for_enable_thinking(args.enable_thinking)
         logger.info("Applying enable_thinking=%s via tokenizer chat template patch", args.enable_thinking)
+
+    if args.reasoning_effort is not None:
+        patch_apply_chat_template_for_reasoning_effort(args.reasoning_effort)
+        logger.info("Applying reasoning_effort=%s via tokenizer chat template patch", args.reasoning_effort)
 
     if args.custom_chat_template_name is not None:
         patch_hf_apply_chat_template(get_hf_chat_template(args.custom_chat_template_name))
@@ -1156,6 +1192,7 @@ def add_results_metadata(results: Dict, batch_sizes_list: List[int], args: argpa
         "max_tokens": args.max_tokens if args.max_tokens is not None else "default",
         "df_mcq_data_file": args.df_mcq_data_file,
         "enable_thinking": args.enable_thinking,
+        "reasoning_effort": args.reasoning_effort,
         # "bootstrap_iters": args.bootstrap_iters,
         "gen_kwargs": args.gen_kwargs,
         "random_seed": args.seed[0],
