@@ -691,6 +691,7 @@ def setup_custom_parser():
     add_argument_if_missing(
         parser,
         "--reasoning_effort",
+        type=str,
         choices=("low", "medium", "high"),
         default=None,
         help="Pass `reasoning_effort` to the tokenizer chat template when supported.",
