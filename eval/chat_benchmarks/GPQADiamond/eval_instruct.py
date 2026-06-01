@@ -66,8 +66,8 @@ class GPQADiamondBenchmark(BaseBenchmark):
             Dictionary containing generated responses and examples
         """
         examples = self.load_questions()
-        for example in examples:
-            multiple_choice_string, correct_answer = self.generate_multiple_choice_answers(example)
+        for idx, example in enumerate(examples):
+            multiple_choice_string, correct_answer = self.generate_multiple_choice_answers(example, idx)
             example["multiple_choice_string"] = multiple_choice_string
             example["answer"] = correct_answer
 
@@ -172,7 +172,7 @@ class GPQADiamondBenchmark(BaseBenchmark):
         self.logger.info(f"Loaded {len(questions)} questions from {self.dataset_name}")
         return questions
 
-    def generate_multiple_choice_answers(self, data: Dict[str, Any]) -> tuple[str, str]:
+    def generate_multiple_choice_answers(self, data: Dict[str, Any], question_idx: int) -> tuple[str, str]:
         """Generate multiple choice string and correct answer letter."""
         answers = [
             data["Correct Answer"],
@@ -180,7 +180,7 @@ class GPQADiamondBenchmark(BaseBenchmark):
             data["Incorrect Answer 2"],
             data["Incorrect Answer 3"],
         ]
-        rnd = random.Random(42)
+        rnd = random.Random(42 + question_idx)
         rnd.shuffle(answers)
 
         options = ["A", "B", "C", "D"]
