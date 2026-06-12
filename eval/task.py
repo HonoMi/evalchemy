@@ -72,6 +72,8 @@ class BaseBenchmark(ABC):
         self.system_instruction = system_instruction
         self.extra_user_instruction = os.getenv("EVALCHEMY_EXTRA_USER_INSTRUCTION", "")
         self._prompt_think_tag = bool(int(os.getenv("EVALCHEMY_PROMPT_THINK_TAG", 0)))
+        self.shuffle_eval_samples = os.getenv("EVALCHEMY_SHUFFLE_EVAL_SAMPLES", "0") == "1"
+        self.eval_sample_shuffle_seed = int(os.getenv("EVALCHEMY_EVAL_SAMPLE_SHUFFLE_SEED", "42"))
 
 
     def _normalize_model_args(self, model: LM, instances: List[Instance]) -> List[Instance]:

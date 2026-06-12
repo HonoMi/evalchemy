@@ -90,7 +90,10 @@ class MMLUProBenchmark(BaseBenchmark):
         ds = load_dataset(self.dataset_name)
         if max_examples is not None:
             # Limit test sample size if specified
-            test_ds = ds["test"].shuffle(seed=seed[0]).select(range(max_examples))
+            test_ds = ds["test"]
+            if self.shuffle_eval_samples:
+                test_ds = test_ds.shuffle(seed=self.eval_sample_shuffle_seed)
+            test_ds = test_ds.select(range(max_examples))
         else:   
             test_ds = ds["test"]
         

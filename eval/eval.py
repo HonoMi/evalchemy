@@ -1,6 +1,7 @@
 import argparse
 import concurrent.futures
 import functools
+import inspect
 import json
 import logging
 import os
@@ -483,6 +484,8 @@ def normalize_eval_args(args: argparse.Namespace) -> argparse.Namespace:
         "predict_only": False,
         "reasoning_effort": None,
         "samples": None,
+        "shuffle_eval_samples": False,
+        "eval_sample_shuffle_seed": 42,
         "seed": [0, 1234, 1234, 1234],
         "show_config": False,
         "trust_remote_code": False,
@@ -696,6 +699,22 @@ def setup_custom_parser():
         default=None,
         help="Pass `reasoning_effort` to the tokenizer chat template when supported.",
     )
+    add_argument_if_missing(
+        parser,
+        "--shuffle_eval_samples",
+        nargs="?",
+        const=True,
+        default=False,
+        type=str_to_bool,
+        help="Shuffle evaluation samples before applying --limit.",
+    )
+    add_argument_if_missing(
+        parser,
+        "--eval_sample_shuffle_seed",
+        type=int,
+        default=42,
+        help="Seed used by --shuffle_eval_samples.",
+    )
 
     return parser
 
@@ -795,32 +814,36 @@ def evaluate(
     if pretrain_tasks and args is not None:
         try:
             for pretrain_task, batch_size in zip(pretrain_tasks, pretrain_batch_sizes):
-                pretrain_results = pretrain_evaluator.simple_evaluate(
-                    model=args.model,
-                    model_args=args.model_args,
-                    tasks=[pretrain_task],
-                    num_fewshot=args.num_fewshot,
-                    batch_size=batch_size,
-                    max_batch_size=args.max_batch_size,
-                    device=args.device,
-                    use_cache=args.use_cache,
-                    limit=args.limit,
-                    check_integrity=args.check_integrity,
-                    write_out=args.write_out,
-                    log_samples=args.log_samples,
-                    evaluation_tracker=args.evaluation_tracker if hasattr(args, "evaluation_tracker") else None,
-                    system_instruction=args.system_instruction,
-                    apply_chat_template=args.apply_chat_template,
-                    fewshot_as_multiturn=args.fewshot_as_multiturn,
-                    gen_kwargs=args.gen_kwargs,
-                    task_manager=pretrain_task_manager,
-                    verbosity=args.verbosity,
-                    predict_only=args.predict_only,
-                    random_seed=args.seed[0] if hasattr(args, "seed") else None,
-                    numpy_random_seed=args.seed[1] if hasattr(args, "seed") else None,
-                    torch_random_seed=args.seed[2] if hasattr(args, "seed") else None,
-                    fewshot_random_seed=args.seed[3] if hasattr(args, "seed") else None,
-                )
+                pretrain_eval_kwargs = {
+                    "model": args.model,
+                    "model_args": args.model_args,
+                    "tasks": [pretrain_task],
+                    "num_fewshot": args.num_fewshot,
+                    "batch_size": batch_size,
+                    "max_batch_size": args.max_batch_size,
+                    "device": args.device,
+                    "use_cache": args.use_cache,
+                    "limit": args.limit,
+                    "check_integrity": args.check_integrity,
+                    "write_out": args.write_out,
+                    "log_samples": args.log_samples,
+                    "evaluation_tracker": args.evaluation_tracker if hasattr(args, "evaluation_tracker") else None,
+                    "system_instruction": args.system_instruction,
+                    "apply_chat_template": args.apply_chat_template,
+                    "fewshot_as_multiturn": args.fewshot_as_multiturn,
+                    "gen_kwargs": args.gen_kwargs,
+                    "task_manager": pretrain_task_manager,
+                    "verbosity": args.verbosity,
+                    "predict_only": args.predict_only,
+                    "random_seed": args.seed[0] if hasattr(args, "seed") else None,
+                    "numpy_random_seed": args.seed[1] if hasattr(args, "seed") else None,
+                    "torch_random_seed": args.seed[2] if hasattr(args, "seed") else None,
+                    "fewshot_random_seed": args.seed[3] if hasattr(args, "seed") else None,
+                }
+                if "shuffle_eval_samples" in inspect.signature(pretrain_evaluator.simple_evaluate).parameters:
+                    pretrain_eval_kwargs["shuffle_eval_samples"] = args.shuffle_eval_samples
+                    pretrain_eval_kwargs["eval_sample_shuffle_seed"] = args.eval_sample_shuffle_seed
+                pretrain_results = pretrain_evaluator.simple_evaluate(**pretrain_eval_kwargs)
                 if pretrain_results is not None:
                     results["results"].update(pretrain_results.get("results", {}))
         except Exception as e:
@@ -908,6 +931,8 @@ def cli_evaluate(args: Optional[argparse.Namespace] = None) -> None:
         args = parse_lm_eval_args(parser)
     args = normalize_eval_args(args)
     args.verbosity = args.verbosity or "INFO"
+    os.environ["EVALCHEMY_SHUFFLE_EVAL_SAMPLES"] = "1" if args.shuffle_eval_samples else "0"
+    os.environ["EVALCHEMY_EVAL_SAMPLE_SHUFFLE_SEED"] = str(args.eval_sample_shuffle_seed)
 
     if args.enable_thinking is not None:
         patch_apply_chat_template_for_enable_thinking(args.enable_thinking)
@@ -1194,6 +1219,8 @@ def add_results_metadata(results: Dict, batch_sizes_list: List[int], args: argpa
         "df_mcq_data_file": args.df_mcq_data_file,
         "enable_thinking": args.enable_thinking,
         "reasoning_effort": args.reasoning_effort,
+        "shuffle_eval_samples": args.shuffle_eval_samples,
+        "eval_sample_shuffle_seed": args.eval_sample_shuffle_seed,
         # "bootstrap_iters": args.bootstrap_iters,
         "gen_kwargs": args.gen_kwargs,
         "random_seed": args.seed[0],
