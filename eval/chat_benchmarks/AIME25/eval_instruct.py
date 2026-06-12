@@ -10,9 +10,10 @@ from lm_eval.tasks.hendrycks_math.utils import is_equiv, last_boxed_only_string,
 from eval.answer_extraction import normalize_generation_text, parse_boxed_scalar
 from eval.task import BaseBenchmark
 
-# Modified version of hendrycks_math with additional instruction to mark the solution with \\boxed
+# Modified version of hendrycks_math with a boxed final-answer instruction.
 # https://github.com/mlfoundations/evalchemy/blob/e70a45e41cb2ada273d6bb98e75dba303ec31f8b/eval/chat_benchmarks/AMC23/eval_instruct.py#L15
-PROMPT = """Problem: {problem}\nMark your solution with \\boxed\nAnswer:"""
+PROMPT = """Problem: {problem}
+Think step by step about the reasoning process in the mind and then provide the user with the answer within \\boxed{{...}}, e.g. \\boxed{{42}}."""
 
 
 class AIME25Benchmark(BaseBenchmark):

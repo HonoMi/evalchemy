@@ -1,4 +1,5 @@
 import random
+import re
 import os
 import time
 import logging
@@ -18,6 +19,12 @@ from eval.task import BaseBenchmark
 # --- Prompt construction from Script 1 ---
 
 choices = [chr(ord("A") + i) for i in range(16)]
+_COT_ANSWER_RE = re.compile(r"\b[Tt]he answer is\s*\(([A-P])\)")
+_BOXED_FINAL_INSTRUCTION = (
+    "Think step by step about the reasoning process in the mind and then "
+    "provide the user with the final answer in the format \\boxed{(X)}, "
+    "where X is the correct letter choice, e.g. \\boxed{(A)}."
+)
 
 
 def select_by_category(df: List[Dict[str, Any]], subject: str) -> List[Dict[str, Any]]:
@@ -31,9 +38,10 @@ def format_cot_example(example: Dict[str, Any], including_answer: bool = True) -
         prompt += f"{choices[i]}. {opt}\n"
     if including_answer:
         cot = example["cot_content"].replace("A: Let's think step by step.", "Answer: Let's think step by step.")
+        cot = _COT_ANSWER_RE.sub(lambda match: f"the answer is \\\\boxed{{({match.group(1).upper()})}}", cot)
         prompt += cot + "\n\n"
     else:
-        prompt += "Answer: Let's think step by step."
+        prompt += "Answer: Let's think step by step. " + _BOXED_FINAL_INSTRUCTION
     return prompt
 
 
@@ -129,7 +137,12 @@ class MMLUProBenchmark(BaseBenchmark):
             # wrap prompt for harness
             messages = [{"role": "user", "content": prompt}]
             templated = self._prepare_messages(messages, model)
-            params = {"temperature": 0.0, "max_new_tokens": self.max_new_tokens, "seed": self.seed}
+            params = {
+                "temperature": 0.0,
+                "max_new_tokens": self.max_new_tokens,
+                "seed": self.seed,
+                "until": ["\n\nQuestion:", "\nQuestion:"],
+            }
             inst = Instance("generate_until", ex, (templated, params), idx)
             instances.append(inst)
 

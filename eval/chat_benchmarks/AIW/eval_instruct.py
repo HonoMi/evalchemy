@@ -3,6 +3,7 @@ import logging
 import numpy as np
 from typing import Any, Dict, List, Optional
 import os
+import re
 
 from lm_eval.api.instance import Instance
 from lm_eval.api.model import LM
@@ -13,6 +14,17 @@ from eval.task import BaseBenchmark
 
 
 _SHOULD_EVALUATE_SELECTED_IDS = os.environ.get("EVALCHEMY_AIW_USE_ALL_SAMPLES", "0") != "1"
+_AIW_ANSWER_FORMAT_RE = re.compile(
+    r"\s*(?:To answer the question,\s*)?"
+    r"(?:DO NOT OUTPUT ANY TEXT EXCEPT following format that contains final answer:|"
+    r"Before providing answer to this problem, think carefully and double check the path to the correct solution for any mistakes\. Provide then the final answer in following form:)"
+    r"\s*\"?### Answer:\s*\"?\.?\s*$",
+    re.IGNORECASE,
+)
+_AIW_BOX_INSTRUCTION = (
+    " Think step by step about the reasoning process in the mind and then provide "
+    "the user with only the final numeric answer within \\boxed{...}, e.g. \\boxed{3}."
+)
 
 
 class AIWBenchmark(BaseBenchmark):
@@ -123,6 +135,7 @@ class AIWBenchmark(BaseBenchmark):
             if isinstance(question['prompt'], list):
                 question['prompt'] = " ".join(question['prompt'])
                 logging.info(f"Converted prompt from list to string for question ID {question['id']}")
+            question["prompt"] = _AIW_ANSWER_FORMAT_RE.sub(lambda _: _AIW_BOX_INSTRUCTION, question["prompt"])
 
         self.logger.info(f"Loaded {len(questions)} questions from {self.data_file}")
         return questions
