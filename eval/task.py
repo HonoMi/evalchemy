@@ -27,10 +27,23 @@ TRAILING_ANSWER_CUE_RE = re.compile(
     r"\s*(?:#+\s*)?(?:(?:step-by-step|final)\s+)?answer\s*:\s*$",
     re.IGNORECASE,
 )
+PROMPT_BLOCK_START_RE = re.compile(r"(?m)^(?:Question|Problem|Prompt|問題):\s*$")
 
 
 def strip_trailing_answer_cue(text: str) -> str:
     return TRAILING_ANSWER_CUE_RE.sub("", text).rstrip()
+
+
+def extract_eval_prompt_metadata(prompt_text: str) -> Dict[str, Any]:
+    block_starts = list(PROMPT_BLOCK_START_RE.finditer(prompt_text))
+    block_count = len(block_starts)
+    metadata: Dict[str, Any] = {
+        "eval_prompt_block_count": block_count,
+        "eval_fewshot_count": max(block_count - 1, 0),
+    }
+    if block_count > 1:
+        metadata["eval_target_prompt"] = prompt_text[block_starts[-1].start() :].strip()
+    return metadata
 
 
 def _is_openai_completion_model(model: LM) -> bool:
@@ -173,6 +186,8 @@ class BaseBenchmark(ABC):
             doc = getattr(instance, "doc", None)
             if isinstance(doc, dict):
                 doc["eval_prompt"] = prompt_text
+                doc["eval_prompt_full"] = prompt_text
+                doc.update(extract_eval_prompt_metadata(prompt_text))
 
     def compute(self, model: LM, inputs: List[Instance], do_slice: bool = True) -> List[str]:
         inputs = self._normalize_model_args(model, inputs)

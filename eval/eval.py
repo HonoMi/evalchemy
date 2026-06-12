@@ -952,6 +952,7 @@ def cli_evaluate(args: Optional[argparse.Namespace] = None) -> None:
         max_tokens=int(args.max_tokens) if args.max_tokens else None,
         debug=args.debug,
         seed=args.seed,
+        num_fewshot=args.num_fewshot,
         task_list=task_list,
         task_configs=task_configs,
         system_instruction=args.system_instruction,

@@ -85,10 +85,13 @@ class MMLUProBenchmark(BaseBenchmark):
         logger: Optional[logging.Logger] = None,
         system_instruction: Optional[str] = None,
         seed: List[int] = [0, 1234, 1234, 1234],
+        num_fewshot: Optional[int] = None,
         max_examples = int(os.getenv("EVALCHEMY_MMLU_PRO_MAX_EXAMPLES")) if os.getenv("EVALCHEMY_MMLU_PRO_MAX_EXAMPLES") is not None else None,
     ):
         super().__init__(logger=logger, system_instruction=system_instruction)
         self.dataset_name = "TIGER-Lab/MMLU-Pro"
+        if num_fewshot is not None:
+            ntrain = num_fewshot
         self.ntrain = ntrain
         self.max_model_length = max_model_length
         # self.max_new_tokens = max_tokens
