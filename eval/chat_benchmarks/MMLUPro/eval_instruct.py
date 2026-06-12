@@ -129,11 +129,11 @@ class MMLUProBenchmark(BaseBenchmark):
 
             # dynamically choose k so prompt fits
             k = self.ntrain
-            while k > 0:
+            while True:
                 prompt = generate_cot_prompt(self.val_examples, ex, k)
                 toks = self.tokenizer(prompt, return_tensors="pt")
                 length = toks["input_ids"].shape[1]
-                if length < self.max_model_length - self.max_new_tokens:
+                if length < self.max_model_length - self.max_new_tokens or k == 0:
                     break
                 k -= 1
 
