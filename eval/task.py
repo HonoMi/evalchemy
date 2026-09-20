@@ -14,6 +14,7 @@ import torch
 import torch.distributed as dist
 from lm_eval.api.instance import Instance
 from lm_eval.api.model import LM
+from lm_eval.api.tokenized_string import TokenizedString
 from transformers import PreTrainedTokenizerBase
 
 from eval.answer_extraction import normalize_generation_text
@@ -51,14 +52,18 @@ def truncate_prompt(
     if budget <= 0:
         raise NotImplementedError()
 
-    tokens = tokenizer.encode(text, add_special_tokens=False)
+    tokens = text.prompt_token_ids if isinstance(text, TokenizedString) else tokenizer.encode(text, add_special_tokens=False)
     if len(tokens) <= budget:
         return text
 
     truncated_tokens = tokens[-budget:]
-    truncated_text = tokenizer.decode(truncated_tokens, skip_special_tokens=True)
-    truncated_text_encoded_tokens = tokenizer.encode(truncated_text, add_special_tokens=False)
-    logger.warning(f'The pronpt is truncated from {len(tokens)} to {len(truncated_text_encoded_tokens)}'
+    if isinstance(text, TokenizedString):
+        truncated_text = TokenizedString(tokenizer.decode(truncated_tokens, skip_special_tokens=False), truncated_tokens)
+        truncated_length = len(truncated_tokens)
+    else:
+        truncated_text = tokenizer.decode(truncated_tokens, skip_special_tokens=True)
+        truncated_length = len(tokenizer.encode(truncated_text, add_special_tokens=False))
+    logger.warning(f'The pronpt is truncated from {len(tokens)} to {truncated_length}'
                    f' due to the max token limit {max_model_len} ')
     return truncated_text
 
@@ -128,12 +133,21 @@ class BaseBenchmark(ABC):
                     break
 
         if model is not None:
-            if model.tokenizer.chat_template is not None:
+            tokenizer = model.tokenizer
+            # Native tokenizers such as vLLM's MistralTokenizer implement chat
+            # formatting without exposing a Hugging Face chat_template field.
+            has_native_template = not hasattr(tokenizer, "chat_template") and callable(getattr(tokenizer, "apply_chat_template", None))
+            if getattr(tokenizer, "chat_template", None) is not None or has_native_template:
                 msg = model.apply_chat_template(messages)
             else:
                 msg = ' '.join([m['content'] for m in messages])
             if self._prompt_think_tag:
-                msg = msg + "\n<think>"
+                suffix = "\n<think>"
+                if isinstance(msg, TokenizedString):
+                    suffix_ids = tokenizer.encode(suffix, add_special_tokens=False)
+                    msg = TokenizedString(str(msg) + suffix, (*msg.prompt_token_ids, *suffix_ids))
+                else:
+                    msg = msg + suffix
             # from pprint import pprint
             # print(msg)
             # raise
