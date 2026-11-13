@@ -32,6 +32,7 @@ class AIME24Benchmark(BaseBenchmark):
         max_tokens: int = 32768,
         logger: Optional[logging.Logger] = None,
         system_instruction: Optional[str] = None,
+        n_repeat: int = 1,
     ):
         """
         Initialize AIME24 benchmark.
@@ -49,7 +50,9 @@ class AIME24Benchmark(BaseBenchmark):
         self.max_new_tokens = max_tokens
         self.seed = seed
         # self.n_repeat = 10
-        self.n_repeat = 1
+        if isinstance(n_repeat, bool) or not isinstance(n_repeat, int) or n_repeat < 1:
+            raise ValueError("n_repeat must be a positive integer")
+        self.n_repeat = n_repeat
 
     def generate_responses(self, model: LM) -> Dict[str, Any]:
         """

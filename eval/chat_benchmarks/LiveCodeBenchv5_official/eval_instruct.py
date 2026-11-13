@@ -2,6 +2,7 @@ import copy
 import logging
 import os
 import re
+from datetime import date
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional
@@ -53,6 +54,11 @@ class LiveCodeBenchV5OfficialBenchmark(BaseBenchmark):
         max_tokens: int = 32768,
         logger: Optional[logging.Logger] = None,
         system_instruction: Optional[str] = None,
+        release_tag: str = "release_v5",
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        revision: Optional[str] = None,
+        n_repeat: int = 3,
     ):
         """
         Initialize LiveCodeBenchV5 benchmark.
@@ -67,7 +73,19 @@ class LiveCodeBenchV5OfficialBenchmark(BaseBenchmark):
         self.debug = debug
         self.max_new_tokens = max_tokens
         self.seed = seed
-        self.n_repeat = 3
+        if not isinstance(n_repeat, int) or isinstance(n_repeat, bool) or n_repeat < 1:
+            raise ValueError("n_repeat must be a positive integer")
+        if start_date:
+            date.fromisoformat(start_date)
+        if end_date:
+            date.fromisoformat(end_date)
+        if start_date and end_date and start_date > end_date:
+            raise ValueError("start_date must not be after end_date")
+        self.release_tag = release_tag
+        self.start_date = start_date
+        self.end_date = end_date
+        self.revision = revision
+        self.n_repeat = n_repeat
 
     def generate_responses(self, model: LM) -> Dict[str, Any]:
         """
@@ -360,8 +378,16 @@ class LiveCodeBenchV5OfficialBenchmark(BaseBenchmark):
         """Load LiveCodeBenchV5 questions from source."""
         self.logger.info("Loading LiveCodeBenchV5 questions from source and converting to dataset...")
         cpu_count = os.cpu_count()
-        lcb_codegen = load_dataset("livecodebench/code_generation_lite", version_tag="release_v5", cache_dir="./")['test']
-        ds = lcb_codegen.filter(filter_by_contest_date)
+        kwargs = {"revision": self.revision} if self.revision is not None else {}
+        lcb_codegen = load_dataset("livecodebench/code_generation_lite", version_tag=self.release_tag, cache_dir="./", **kwargs)['test']
+        if self.start_date is None and self.end_date is None:
+            ds = lcb_codegen.filter(filter_by_contest_date)
+        else:
+            ds = lcb_codegen.filter(lambda row:
+                (self.start_date is None or str(row['contest_date'])[:10] >= self.start_date)
+                and (self.end_date is None or str(row['contest_date'])[:10] <= self.end_date))
+            if len(ds) == 0:
+                raise ValueError("No LiveCodeBench questions in the selected date window")
         processed_shards = []
         num_shards = 4
         for i in range(num_shards):

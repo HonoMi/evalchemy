@@ -81,6 +81,8 @@ class BigCodeBenchBenchmark(BaseBenchmark):
         safe_mode: bool = False,
         check_ground_truth: bool = False,
         system_instruction: Optional[str] = None,
+        prompt_types: Optional[list] = None,
+        report_hard: bool = False,
     ):
         """
         Initialize BigCodeBench benchmark.
@@ -104,6 +106,11 @@ class BigCodeBenchBenchmark(BaseBenchmark):
         self.timeout = timeout
         self.debug = debug
         self.prompt_types = ["instruct", "complete", "instruct-hard", "complete-hard"]
+        if prompt_types is not None:
+            if not prompt_types or any(p not in self.prompt_types for p in prompt_types):
+                raise ValueError("Unknown or empty BigCodeBench prompt_types")
+            self.prompt_types = list(prompt_types)
+        self.report_hard = report_hard
         self.safe_mode = safe_mode
         self.check_ground_truth = check_ground_truth
         if instruction_prefix is None:
@@ -249,6 +256,8 @@ class BigCodeBenchBenchmark(BaseBenchmark):
                 temp_file_path = os.path.join(temp_dir, f"generated_{prompt_type}.jsonl")
 
                 if not os.path.exists(temp_file_path):
+                    if self.report_hard:
+                        raise FileNotFoundError(temp_file_path)
                     self.logger.warning(f"Generated file not found: {temp_file_path}")
                     continue
 
@@ -260,7 +269,25 @@ class BigCodeBenchBenchmark(BaseBenchmark):
                     problem_file=problem_file,
                     language=self.language,
                     safe_mode=self.safe_mode,
+                    return_details=self.report_hard,
                 )
+
+                if self.report_hard:
+                    result, details = result
+                    generated = {row["task_id"]: row for row in results[prompt_type]}
+                    evaluation_results[f"{prompt_type}_examples"] = [
+                        {**generated[task_id], "passed": bool(item["passed"])}
+                        for task_id, items in details.items() for item in items
+                    ]
+                    if not prompt_type.endswith("-hard"):
+                        with open(os.path.join(self.data_dir, f"BigCodeBench-{prompt_type}-hard.json")) as f:
+                            hard_ids = {row["task_id"] for row in json.load(f)}
+                        if not hard_ids.issubset(details):
+                            raise ValueError("Hard subset is incomplete; use the full dataset for report_hard")
+                        evaluation_results[f"{prompt_type}-hard_pass@1"] = sum(
+                            sum(bool(item["passed"]) for item in details[task_id]) / len(details[task_id])
+                            for task_id in hard_ids
+                        ) / len(hard_ids)
 
                 for metric, value in result.items():
                     evaluation_results[f"{prompt_type}_{metric}"] = value
@@ -268,6 +295,8 @@ class BigCodeBenchBenchmark(BaseBenchmark):
                 self.logger.info(f"Completed evaluation for {prompt_type}")
 
             except Exception as e:
+                if self.report_hard:
+                    raise
                 traceback.print_exc()
                 self.logger.error(f"Error evaluating {prompt_type}: {str(e)}")
                 continue
@@ -296,5 +325,7 @@ class BigCodeBenchBenchmark(BaseBenchmark):
             evaluation_results = self.evaluate_responses(generation_results)
             return evaluation_results
         except Exception as e:
+            if self.report_hard:
+                raise
             self.logger.error(f"Error running benchmark: {str(e)}")
             return {"error": str(e)}

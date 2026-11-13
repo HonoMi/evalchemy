@@ -9,6 +9,7 @@ from lm_eval.tasks.hendrycks_math.utils import is_equiv, last_boxed_only_string,
 
 from eval.answer_extraction import normalize_generation_text, parse_boxed_scalar
 from eval.task import BaseBenchmark
+from eval.sample_selection import select_examples
 
 # Modified version of hendrycks_math with a boxed final-answer instruction.
 # https://github.com/mlfoundations/evalchemy/blob/e70a45e41cb2ada273d6bb98e75dba303ec31f8b/eval/chat_benchmarks/AMC23/eval_instruct.py#L15
@@ -32,6 +33,8 @@ class MATH500Benchmark(BaseBenchmark):
         max_tokens: int = 32768,
         logger: Optional[logging.Logger] = None,
         system_instruction: Optional[str] = None,
+        limit: Optional[int] = None,
+        selection_seed: int = 0,
     ):
         """
         Initialize MATH500 benchmark.
@@ -48,6 +51,8 @@ class MATH500Benchmark(BaseBenchmark):
         self.debug = debug
         self.seed = seed
         self.max_new_tokens = max_tokens
+        self.limit = limit
+        self.selection_seed = selection_seed
 
     def generate_responses(self, model: LM) -> Dict[str, Any]:
         """
@@ -129,7 +134,7 @@ class MATH500Benchmark(BaseBenchmark):
         with open(self.data_file, "r") as f:
             questions = [json.loads(x) for x in f]
         self.logger.info(f"Loaded {len(questions)} questions from {self.data_file}")
-        return questions
+        return select_examples(questions, self.limit, self.selection_seed)
 
     def extract_answer(self, output: str) -> str:
         """Extract the final answer from a model-generated solution, which is expected to be in the format of \boxed{answer}.

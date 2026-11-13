@@ -14,7 +14,9 @@ import logging
 import torch
 from huggingface_hub import model_info
 from lm_eval.loggers.evaluation_tracker import GeneralConfigTracker
-from lm_eval.utils import handle_non_serializable, hash_string, simple_parse_args_string
+from lm_eval.utils import hash_string, simple_parse_args_string
+
+from eval.serialization import handle_non_serializable_extended
 
 eval_logger = logging.getLogger(__name__)
 
@@ -184,7 +186,7 @@ class DCEvaluationTracker:
                 dumped = json.dumps(
                     results,
                     indent=2,
-                    default=handle_non_serializable,
+                    default=handle_non_serializable_extended,
                     ensure_ascii=False,
                 )
 

@@ -6,7 +6,6 @@ import logging
 import os
 import sys
 import time
-import math
 import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Union, Any
@@ -64,19 +63,18 @@ from lm_eval.loggers import EvaluationTracker, WandbLogger
 from lm_eval.loggers.utils import add_env_info, add_tokenizer_info, get_git_commit_hash
 from lm_eval.tasks import TaskManager as PretrainTaskManager
 from lm_eval.utils import sanitize_model_name, simple_parse_args_string
-from lm_eval.utils import handle_non_serializable as _orig_handle
 
 from eval.chat_benchmarks.curator_lm import CuratorAPIModel  # register curator model
 from eval.chat_benchmarks.precomputed_hf_lm import PrecomputedHFLM  # register precomputed_hf model
 from eval.chat_benchmarks.upload_to_hf_lm import UploadInstancesToHF  # register upload_to_hf model
 from eval.constants import LIST_OPENAI_MODELS
 from eval.eval_tracker import DCEvaluationTracker
+from eval.serialization import handle_non_serializable_extended
 from eval.task import TaskManager as InstructTaskManager
 
 from chat_template_lib import get_hf_chat_template, patch_hf_apply_chat_template
 
 
-_BIT_CAP = 15_000
 logger = logging.getLogger(__name__)
 
 
@@ -529,35 +527,6 @@ def _instance_post_init_(self) -> None:
 
 
 Instance.__post_init__ = _instance_post_init_
-
-
-def handle_non_serializable_extended(o):
-    """
-    Delegates to the stock helper, but for gigantic SymPy Integer /
-    Rational objects returns a short placeholder *without* calling str().
-    """
-    try:
-        from sympy import Integer, Rational
-
-        if isinstance(o, Integer):
-            if o.p.bit_length() > _BIT_CAP:
-                digits = int(o.p.bit_length() * math.log10(2)) + 1
-                return f"<Integer ~{digits} digits>"
-            return str(int(o))  # safe: fits under the guard
-
-        if isinstance(o, Rational):
-            num_bits = o.p.bit_length()
-            den_bits = o.q.bit_length()
-            if num_bits > _BIT_CAP or den_bits > _BIT_CAP:
-                d_num = int(num_bits * math.log10(2)) + 1
-                d_den = int(den_bits * math.log10(2)) + 1
-                return f"<Rational {d_num}/{d_den} digits>"
-            return str(o)  # small enough
-    except ModuleNotFoundError:
-        pass
-
-    # Everything else: NumPy ints, sets, etc.
-    return _orig_handle(o)
 
 
 def setup_custom_parser():
