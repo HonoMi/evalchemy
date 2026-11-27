@@ -110,18 +110,10 @@ class MMLUProBenchmark(BaseBenchmark):
 
         self.seed = seed
 
-        # prepare tokenizer for dynamic prompt length checks
-        # model name will be set later in generate_responses
+        # Loaded only when a positive few-shot count needs a prompt length check.
         self.tokenizer: Optional[AutoTokenizer] = None
 
     def generate_responses(self, model: LM) -> Dict[str, Any]:
-        # initialize tokenizer on first use
-        if self.tokenizer is None:
-            from transformers import AutoTokenizer
-
-            model_name = getattr(model, "pretrained", getattr(model, "model_args", {}).get("model"))
-            self.tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-7B-Instruct", trust_remote_code=True)
-
         instances = []
         for idx, ex in enumerate(self.test_examples):
             if self.debug and idx >= 2:
@@ -131,9 +123,13 @@ class MMLUProBenchmark(BaseBenchmark):
             k = self.ntrain
             while True:
                 prompt = generate_cot_prompt(self.val_examples, ex, k)
+                if k == 0:
+                    break
+                if self.tokenizer is None:
+                    self.tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-7B-Instruct", trust_remote_code=True)
                 toks = self.tokenizer(prompt, return_tensors="pt")
                 length = toks["input_ids"].shape[1]
-                if length < self.max_model_length - self.max_new_tokens or k == 0:
+                if length < self.max_model_length - self.max_new_tokens:
                     break
                 k -= 1
 

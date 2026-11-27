@@ -22,7 +22,7 @@ from eval.answer_extraction import normalize_generation_text
 
 logger = logging.getLogger(__name__)
 
-PROMPT_THINK_TAG_SUFFIX = "Enclose your reasoning process within <think>.../think>. <think>"
+PROMPT_THINK_TAG_SUFFIX = "Enclose your reasoning process within <think>...</think>. <think>"
 TRAILING_ANSWER_CUE_RE = re.compile(
     r"\s*(?:#+\s*)?(?:(?:step-by-step|final)\s+)?answer\s*:\s*$",
     re.IGNORECASE,
