@@ -12,6 +12,7 @@ import re
 import itertools
 
 from eval.task import BaseBenchmark
+from eval.sample_selection import select_examples
 from eval.answer_extraction import normalize_generation_text
 from eval.chat_benchmarks.utils import has_code
 
@@ -151,6 +152,8 @@ class CruxEvalBenchmark(BaseBenchmark):
         debug: bool = False,
         logger: Optional[logging.Logger] = None,
         system_instruction: Optional[str] = None,
+        limit: Optional[int] = None,
+        selection_seed: int = 0,
     ):
         """
         Initialize CruxEval benchmark.
@@ -173,6 +176,8 @@ class CruxEvalBenchmark(BaseBenchmark):
         self.timeout = timeout
         self.debug = debug
         self.tasks = ["input", "output"]
+        self.limit = limit
+        self.selection_seed = selection_seed
 
     def generate_responses(self, model: LM) -> Dict[str, Any]:
         """
@@ -202,6 +207,7 @@ class CruxEvalBenchmark(BaseBenchmark):
                     for line in fr:
                         examples.append(json.loads(line))
 
+                examples = select_examples(examples, self.limit, self.selection_seed)
                 if self.debug:
                     examples = examples[:10]
                     self.logger.info(f"Debug mode enabled. Using only {len(examples)} examples.")
@@ -308,6 +314,7 @@ class CruxEvalBenchmark(BaseBenchmark):
                     for line in fr:
                         examples.append(json.loads(line))
 
+                examples = select_examples(examples, self.limit, self.selection_seed)
                 if self.debug:
                     examples = examples[:10]
                     self.logger.info(f"Debug mode enabled. Using only {len(examples)} examples.")

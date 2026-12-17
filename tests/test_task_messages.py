@@ -3,8 +3,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from eval.task import BaseBenchmark, truncate_prompt
-from lm_eval.api.tokenized_string import TokenizedString
+from eval.task import BaseBenchmark, PROMPT_THINK_TAG_SUFFIX, truncate_prompt
+
+
+class TokenizedString(str):
+    """Minimal stand-in for harness versions that preserve native token IDs."""
+
+    def __new__(cls, text, prompt_token_ids):
+        value = super().__new__(cls, text)
+        value.prompt_token_ids = tuple(prompt_token_ids)
+        return value
 
 
 class MessageBenchmark(BaseBenchmark):
@@ -76,8 +84,25 @@ class TestChatTemplateSelection(unittest.TestCase):
         result = self.benchmark._prepare_messages([{"role": "user", "content": "hello"}], model)
         self.assertIsInstance(result, TokenizedString)
         self.assertEqual(result.prompt_token_ids, (1, 3, 100, 4, 101, 102))
-        self.assertEqual(result, str(prompt) + "\n<think>")
-        tokenizer.encode.assert_called_once_with("\n<think>", add_special_tokens=False)
+        suffix = "\n" + PROMPT_THINK_TAG_SUFFIX
+        self.assertEqual(result, str(prompt) + suffix)
+        tokenizer.encode.assert_called_once_with(suffix, add_special_tokens=False)
+
+    def test_think_suffix_for_plain_text(self):
+        self.benchmark._prompt_think_tag = True
+        model = SimpleNamespace(tokenizer=SimpleNamespace(chat_template=None))
+        result = self.benchmark._prepare_messages([{"role": "user", "content": "hello  "}], model)
+        self.assertEqual(result, "hello\n" + PROMPT_THINK_TAG_SUFFIX)
+
+    def test_shuffling_and_first_prompt_logging_coexist(self):
+        with patch.dict(os.environ, {"EVALCHEMY_SHUFFLE_EVAL_SAMPLES": "1", "EVALCHEMY_EVAL_SAMPLE_SHUFFLE_SEED": "7"}):
+            logger = Mock()
+            benchmark = MessageBenchmark(logger=logger)
+        self.assertTrue(benchmark.shuffle_eval_samples)
+        self.assertEqual(benchmark.eval_sample_shuffle_seed, 7)
+        for _ in range(2):
+            benchmark._log_first_prompt([SimpleNamespace(args=["hello"])], SimpleNamespace(rank=0))
+        logger.info.assert_called_once()
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ import inspect
 import logging
 import os
 import random
+import re
 import sys
 from abc import ABC, abstractmethod
 from itertools import islice
@@ -14,13 +15,35 @@ import torch
 import torch.distributed as dist
 from lm_eval.api.instance import Instance
 from lm_eval.api.model import LM
-from lm_eval.api.tokenized_string import TokenizedString
 from transformers import PreTrainedTokenizerBase
 
 from eval.answer_extraction import normalize_generation_text
 
 
 logger = logging.getLogger(__name__)
+
+PROMPT_THINK_TAG_SUFFIX = "Enclose your reasoning process within <think>...</think>. <think>"
+TRAILING_ANSWER_CUE_RE = re.compile(
+    r"\s*(?:#+\s*)?(?:(?:step-by-step|final)\s+)?answer\s*:\s*$",
+    re.IGNORECASE,
+)
+PROMPT_BLOCK_START_RE = re.compile(r"(?m)^(?:Question|Problem|Prompt|問題):\s*$")
+
+
+def strip_trailing_answer_cue(text: str) -> str:
+    return TRAILING_ANSWER_CUE_RE.sub("", text).rstrip()
+
+
+def extract_eval_prompt_metadata(prompt_text: str) -> Dict[str, Any]:
+    block_starts = list(PROMPT_BLOCK_START_RE.finditer(prompt_text))
+    block_count = len(block_starts)
+    metadata: Dict[str, Any] = {
+        "eval_prompt_block_count": block_count,
+        "eval_fewshot_count": max(block_count - 1, 0),
+    }
+    if block_count > 1:
+        metadata["eval_target_prompt"] = prompt_text[block_starts[-1].start() :].strip()
+    return metadata
 
 
 def _is_openai_completion_model(model: LM) -> bool:
@@ -52,18 +75,20 @@ def truncate_prompt(
     if budget <= 0:
         raise NotImplementedError()
 
-    tokens = text.prompt_token_ids if isinstance(text, TokenizedString) else tokenizer.encode(text, add_special_tokens=False)
+    # Some lm-eval harnesses return a str subclass carrying native token IDs.
+    native_ids = getattr(text, "prompt_token_ids", None)
+    tokens = native_ids if native_ids is not None else tokenizer.encode(text, add_special_tokens=False)
     if len(tokens) <= budget:
         return text
 
     truncated_tokens = tokens[-budget:]
-    if isinstance(text, TokenizedString):
-        truncated_text = TokenizedString(tokenizer.decode(truncated_tokens, skip_special_tokens=False), truncated_tokens)
+    if native_ids is not None:
+        truncated_text = type(text)(tokenizer.decode(truncated_tokens, skip_special_tokens=False), truncated_tokens)
         truncated_length = len(truncated_tokens)
     else:
         truncated_text = tokenizer.decode(truncated_tokens, skip_special_tokens=True)
         truncated_length = len(tokenizer.encode(truncated_text, add_special_tokens=False))
-    logger.warning(f'The pronpt is truncated from {len(tokens)} to {truncated_length}'
+    logger.warning(f'The prompt is truncated from {len(tokens)} to {truncated_length}'
                    f' due to the max token limit {max_model_len} ')
     return truncated_text
 
@@ -75,10 +100,11 @@ class BaseBenchmark(ABC):
     def __init__(self, logger: Optional[logging.Logger] = None, system_instruction: Optional[str] = None):
         self.logger = logger or logging.getLogger(self.__class__.__name__)
         self.system_instruction = system_instruction
-        self.extra_user_instruction = os.getenv("EVALCHEMY_EXTRA_USER_INSTRUCTION", "")
+        self.extra_user_instruction = os.getenv("EVALCHEMY_EXTRA_USER_INSTRUCTION", "").strip()
         self._prompt_think_tag = bool(int(os.getenv("EVALCHEMY_PROMPT_THINK_TAG", 0)))
         self.shuffle_eval_samples = os.getenv("EVALCHEMY_SHUFFLE_EVAL_SAMPLES", "0") == "1"
         self.eval_sample_shuffle_seed = int(os.getenv("EVALCHEMY_EVAL_SAMPLE_SHUFFLE_SEED", "42"))
+        self._logged_first_prompt = False
 
 
     def _normalize_model_args(self, model: LM, instances: List[Instance]) -> List[Instance]:
@@ -129,7 +155,11 @@ class BaseBenchmark(ABC):
         if self.extra_user_instruction:
             for message in messages:
                 if message["role"] == "user":
-                    message["content"] = message["content"] + " " + self.extra_user_instruction
+                    message["content"] = (
+                        strip_trailing_answer_cue(message["content"])
+                        + " "
+                        + self.extra_user_instruction
+                    )
                     break
 
         if model is not None:
@@ -142,23 +172,45 @@ class BaseBenchmark(ABC):
             else:
                 msg = ' '.join([m['content'] for m in messages])
             if self._prompt_think_tag:
-                suffix = "\n<think>"
-                if isinstance(msg, TokenizedString):
+                suffix = "\n" + PROMPT_THINK_TAG_SUFFIX
+                native_ids = getattr(msg, "prompt_token_ids", None)
+                if native_ids is not None:
+                    # Keep the existing native prefix and only encode the new suffix.
                     suffix_ids = tokenizer.encode(suffix, add_special_tokens=False)
-                    msg = TokenizedString(str(msg) + suffix, (*msg.prompt_token_ids, *suffix_ids))
+                    msg = type(msg)(str(msg) + suffix, (*native_ids, *suffix_ids))
                 else:
-                    msg = msg + suffix
-            # from pprint import pprint
-            # print(msg)
-            # raise
+                    msg = msg.rstrip() + suffix
             return msg
 
         if self._prompt_think_tag:
             raise NotImplementedError()
         return messages
 
+    def _log_first_prompt(self, prompts: List[Instance], model: LM) -> None:
+        if self._logged_first_prompt or not prompts or getattr(model, "rank", 0) != 0:
+            return
+
+        prompt_text = prompts[0].args[0]
+        task_name = self.__class__.__name__.replace("Benchmark", "")
+        self.logger.info(
+            "Task: %s; context prompt (starting on next line):\n%s",
+            task_name,
+            prompt_text,
+        )
+        self._logged_first_prompt = True
+
+    def _record_prompts_on_docs(self, instances: List[Instance]) -> None:
+        for instance in instances:
+            prompt_text = instance.args[0]
+            doc = getattr(instance, "doc", None)
+            if isinstance(doc, dict):
+                doc["eval_prompt"] = prompt_text
+                doc["eval_prompt_full"] = prompt_text
+                doc.update(extract_eval_prompt_metadata(prompt_text))
+
     def compute(self, model: LM, inputs: List[Instance], do_slice: bool = True) -> List[str]:
         inputs = self._normalize_model_args(model, inputs)
+        self._record_prompts_on_docs(inputs)
 
         # Add task_name to each instance
         task_name = self.__class__.__name__.replace("Benchmark", "")
@@ -202,6 +254,7 @@ class BaseBenchmark(ABC):
                 truncated_prompts.append(truncated_prompt)
             prompts = truncated_prompts
 
+        self._log_first_prompt(prompts, model)
         results = model.generate_until(prompts)
         results = [normalize_generation_text(result) if result is not None else "" for result in results]
         if model.world_size > 1:

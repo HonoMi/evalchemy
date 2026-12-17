@@ -247,6 +247,7 @@ def evaluate_functional_correctness(
     is_mbpp: bool = False,
     language: str = "python",
     safe_mode: bool = False,
+    return_details: bool = False,
 ):
     """
     Evaluates the functional correctness of a model.
@@ -334,4 +335,9 @@ def evaluate_functional_correctness(
     else:
         print("Total:", np.sum(total))
         print("Correct:", np.sum(correct))
+    if return_details:
+        return pass_at_k, {
+            task_id: [entry[1] for entry in entries]
+            for task_id, entries in results.items()
+        }
     return pass_at_k

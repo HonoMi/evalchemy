@@ -17,7 +17,7 @@ def load_private_solutions():
     return
 
 
-def eval_model(model, filepath):
+def eval_model(model, filepath, solutions=None, allow_empty_groups=False, report_breakdown=False):
     global private_solutions
     with open(filepath, "r") as f:
         print(f"Processing {filepath}")
@@ -35,7 +35,7 @@ def eval_model(model, filepath):
     parsed_results = []  # New list to store parsed results
     for item in data:
         # solution = item["solution"]
-        solution = private_solutions[item["id"]]
+        solution = (private_solutions if solutions is None else solutions)[item["id"]]
         size = item["size"]
         num_total_puzzles_by_size[size] += 1
 
@@ -139,16 +139,34 @@ def eval_model(model, filepath):
     # print(f"Size {size}: {solved_puzzles_by_size[size]}/{num_total_puzzles_by_size[size]} -> {solved_puzzles_by_size[size]/num_total_puzzles_by_size[size]*100:.2f}%")
 
     result = {}
+    def ratio(numerator, denominator):
+        if allow_empty_groups and denominator == 0:
+            return float("nan")
+        return numerator / denominator
+
     result["Model"] = model.split("%")[0]
     result["Mode"] = model.split("%")[1]
-    result["Puzzle Acc"] = f"{solved_puzzles/num_total_puzzles*100:.2f}"
-    result["Cell Acc"] = f"{correct_cells/total_cells*100:.2f}"
-    result["No answer"] = f"{no_asnwer/num_total_puzzles*100:.2f}"
-    result["Easy Puzzle Acc"] = f"{easy_solved_puzzles/easy_total_puzzles*100:.2f}"
-    result["Hard Puzzle Acc"] = f"{hard_solved_puzzles/hard_total_puzzles*100:.2f}"
+    result["Puzzle Acc"] = f"{ratio(solved_puzzles, num_total_puzzles)*100:.2f}"
+    result["Cell Acc"] = f"{ratio(correct_cells, total_cells)*100:.2f}"
+    result["No answer"] = f"{ratio(no_asnwer, num_total_puzzles)*100:.2f}"
+    result["Easy Puzzle Acc"] = f"{ratio(easy_solved_puzzles, easy_total_puzzles)*100:.2f}"
+    result["Hard Puzzle Acc"] = f"{ratio(hard_solved_puzzles, hard_total_puzzles)*100:.2f}"
     result["Total Puzzles"] = num_total_puzzles
-    result["Reason Lens"] = f"{sum(reason_lens)/len(reason_lens):.2f}"
+    result["Reason Lens"] = f"{ratio(sum(reason_lens), len(reason_lens)):.2f}"
     result["Model"] = model_name_replacement(result["Model"])
+    if report_breakdown:
+        groups = {
+            "easy": (easy_solved_puzzles, easy_total_puzzles),
+            "hard": (hard_solved_puzzles, hard_total_puzzles),
+        }
+        groups.update({
+            f"size_{size.replace('*', 'x')}": (solved_puzzles_by_size[size], num_total_puzzles_by_size[size])
+            for size in sizes
+        })
+        result["Breakdown"] = {
+            group: {"accuracy": (correct / count * 100 if count else float("nan")), "count": count}
+            for group, (correct, count) in groups.items()
+        }
     return result, parsed_results  # Return parsed_results along with the result
 
 

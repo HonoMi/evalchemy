@@ -10,9 +10,10 @@ from lm_eval.tasks.hendrycks_math.utils import is_equiv, last_boxed_only_string,
 from eval.answer_extraction import normalize_generation_text, parse_boxed_scalar
 from eval.task import BaseBenchmark
 
-# Modified version of hendrycks_math with additional instruction to mark the solution with \\boxed
+# Modified version of hendrycks_math with a boxed final-answer instruction.
 # https://github.com/mlfoundations/evalchemy/blob/e70a45e41cb2ada273d6bb98e75dba303ec31f8b/eval/chat_benchmarks/AMC23/eval_instruct.py#L15
-PROMPT = """Problem: {problem}\nMark your solution with \\boxed\nAnswer:"""
+PROMPT = """Problem: {problem}
+Think step by step about the reasoning process in the mind and then provide the user with the answer within \\boxed{{...}}, e.g. \\boxed{{42}}."""
 
 
 class AIME25Benchmark(BaseBenchmark):
@@ -31,6 +32,7 @@ class AIME25Benchmark(BaseBenchmark):
         max_tokens: int = 32768,
         logger: Optional[logging.Logger] = None,
         system_instruction: Optional[str] = None,
+        n_repeat: int = 1,
     ):
         """
         Initialize AIME25 benchmark.
@@ -47,7 +49,9 @@ class AIME25Benchmark(BaseBenchmark):
         self.max_new_tokens = max_tokens if max_tokens is not None else 32768
         self.seed = seed
         # self.n_repeat = 10
-        self.n_repeat = 1
+        if isinstance(n_repeat, bool) or not isinstance(n_repeat, int) or n_repeat < 1:
+            raise ValueError("n_repeat must be a positive integer")
+        self.n_repeat = n_repeat
 
     def generate_responses(self, model: LM) -> Dict[str, Any]:
         """

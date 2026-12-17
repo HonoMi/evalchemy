@@ -23,6 +23,20 @@ def test_parse_mcq_single_prefers_last_answer_mention():
     assert parse_mcq_single(text, letters="ABCDEFGHIJ") == "D"
 
 
+def test_parse_mcq_single_ignores_later_option_restatement():
+    text = """
+    Therefore, the answer is (A).
+
+    But wait, let's check the options again:
+    (A) First option
+    (B) Second option
+    (C) Third option
+    (D) Fourth option
+    (E) Fifth option
+    """
+    assert parse_mcq_single(text, letters="ABCDE", fallback_window=1_000_000) == "A"
+
+
 def test_parse_mcq_single_handles_boxed_text():
     assert parse_mcq_single(r"\boxed{\text{C}}", letters="ABCD") == "C"
 

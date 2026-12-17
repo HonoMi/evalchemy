@@ -223,9 +223,20 @@ def parse_mcq_single(
 
     if prefer_boxed:
         for value in reversed(list(iter_boxed_values(final_text))):
-            match = re.fullmatch(rf"\s*[{letter_re}]\s*", value.upper())
+            value = value.upper().strip()
+            match = re.fullmatch(rf"[\s\$`*_\\]*\(?\s*([{letter_re}])\s*\)?[\s\.!\?\$`*_\\]*", value)
             if match:
-                return match.group(0).strip().upper()
+                return match.group(1).upper()
+            match = re.search(
+                (
+                    rf"(?:answer|option|choice|final answer)\s*(?:is|:)?"
+                    rf"\s*\(?\s*([{letter_re}])\s*\)?\s*$"
+                ),
+                value,
+                re.IGNORECASE,
+            )
+            if match:
+                return match.group(1).upper()
 
     patterns = [
         rf"(?:the\s+)?answer\s+is\s*[\(\[\{{]?\s*([{letter_re}])\b\s*[\)\]\}}]?",

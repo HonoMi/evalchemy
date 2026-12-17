@@ -14,10 +14,9 @@ from eval.task import BaseBenchmark
 
 from .testing_utils import get_multiple_choice_answer
 
-PROMPT = """Return your final response within \\boxed{{}} and only include the letter choice (A, B, C, or D) as your final response.
-Problem: {problem}
+PROMPT = """Problem: {problem}
 Options: {options}
-Answer:"""
+Think step by step about the reasoning process in the mind and then provide the user with only the letter choice (A, B, C, or D) within \\boxed{{...}}, e.g. \\boxed{{A}}, as your final response."""
 
 HF_HUB_CACHE = os.environ.get("HF_HUB_CACHE")
 if not HF_HUB_CACHE:
@@ -39,6 +38,7 @@ class GPQADiamondBenchmark(BaseBenchmark):
         max_tokens: int = 32768,
         logger: Optional[logging.Logger] = None,
         system_instruction: Optional[str] = None,
+        n_repeat: int = 3,
     ):
         """
         Initialize GPQADiamond benchmark.
@@ -53,7 +53,9 @@ class GPQADiamondBenchmark(BaseBenchmark):
         self.debug = debug
         self.seed = seed
         self.max_new_tokens = max_tokens
-        self.n_repeat = 3
+        if isinstance(n_repeat, bool) or not isinstance(n_repeat, int) or n_repeat < 1:
+            raise ValueError("n_repeat must be a positive integer")
+        self.n_repeat = n_repeat
 
     def generate_responses(self, model: LM) -> Dict[str, Any]:
         """

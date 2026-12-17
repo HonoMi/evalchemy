@@ -1,4 +1,5 @@
 import random
+import re
 import os
 import time
 import logging
@@ -18,6 +19,12 @@ from eval.task import BaseBenchmark
 # --- Prompt construction from Script 1 ---
 
 choices = [chr(ord("A") + i) for i in range(16)]
+_COT_ANSWER_RE = re.compile(r"\b[Tt]he answer is\s*\(([A-P])\)")
+_BOXED_FINAL_INSTRUCTION = (
+    "Think step by step about the reasoning process in the mind and then "
+    "provide the user with the final answer in the format \\boxed{(X)}, "
+    "where X is the correct letter choice, e.g. \\boxed{(A)}."
+)
 
 
 def select_by_category(df: List[Dict[str, Any]], subject: str) -> List[Dict[str, Any]]:
@@ -31,9 +38,10 @@ def format_cot_example(example: Dict[str, Any], including_answer: bool = True) -
         prompt += f"{choices[i]}. {opt}\n"
     if including_answer:
         cot = example["cot_content"].replace("A: Let's think step by step.", "Answer: Let's think step by step.")
+        cot = _COT_ANSWER_RE.sub(lambda match: f"the answer is \\\\boxed{{({match.group(1).upper()})}}", cot)
         prompt += cot + "\n\n"
     else:
-        prompt += "Answer: Let's think step by step."
+        prompt += "Answer: Let's think step by step. " + _BOXED_FINAL_INSTRUCTION
     return prompt
 
 
@@ -77,10 +85,13 @@ class MMLUProBenchmark(BaseBenchmark):
         logger: Optional[logging.Logger] = None,
         system_instruction: Optional[str] = None,
         seed: List[int] = [0, 1234, 1234, 1234],
+        num_fewshot: Optional[int] = None,
         max_examples = int(os.getenv("EVALCHEMY_MMLU_PRO_MAX_EXAMPLES")) if os.getenv("EVALCHEMY_MMLU_PRO_MAX_EXAMPLES") is not None else None,
     ):
         super().__init__(logger=logger, system_instruction=system_instruction)
         self.dataset_name = "TIGER-Lab/MMLU-Pro"
+        if num_fewshot is not None:
+            ntrain = num_fewshot
         self.ntrain = ntrain
         self.max_model_length = max_model_length
         # self.max_new_tokens = max_tokens
@@ -102,18 +113,10 @@ class MMLUProBenchmark(BaseBenchmark):
 
         self.seed = seed
 
-        # prepare tokenizer for dynamic prompt length checks
-        # model name will be set later in generate_responses
+        # Loaded only when a positive few-shot count needs a prompt length check.
         self.tokenizer: Optional[AutoTokenizer] = None
 
     def generate_responses(self, model: LM) -> Dict[str, Any]:
-        # initialize tokenizer on first use
-        if self.tokenizer is None:
-            from transformers import AutoTokenizer
-
-            model_name = getattr(model, "pretrained", getattr(model, "model_args", {}).get("model"))
-            self.tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-7B-Instruct", trust_remote_code=True)
-
         instances = []
         for idx, ex in enumerate(self.test_examples):
             if self.debug and idx >= 2:
@@ -121,8 +124,12 @@ class MMLUProBenchmark(BaseBenchmark):
 
             # dynamically choose k so prompt fits
             k = self.ntrain
-            while k > 0:
+            while True:
                 prompt = generate_cot_prompt(self.val_examples, ex, k)
+                if k == 0:
+                    break
+                if self.tokenizer is None:
+                    self.tokenizer = AutoTokenizer.from_pretrained("Qwen/Qwen2.5-7B-Instruct", trust_remote_code=True)
                 toks = self.tokenizer(prompt, return_tensors="pt")
                 length = toks["input_ids"].shape[1]
                 if length < self.max_model_length - self.max_new_tokens:
@@ -132,7 +139,12 @@ class MMLUProBenchmark(BaseBenchmark):
             # wrap prompt for harness
             messages = [{"role": "user", "content": prompt}]
             templated = self._prepare_messages(messages, model)
-            params = {"temperature": 0.0, "max_new_tokens": self.max_new_tokens, "seed": self.seed}
+            params = {
+                "temperature": 0.0,
+                "max_new_tokens": self.max_new_tokens,
+                "seed": self.seed,
+                "until": ["\n\nQuestion:", "\nQuestion:"],
+            }
             inst = Instance("generate_until", ex, (templated, params), idx)
             instances.append(inst)
 
